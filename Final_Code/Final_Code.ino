@@ -1,26 +1,24 @@
 #include <Wire.h>
 #include <Adafruit_PWMServoDriver.h>
-#include <Servo.h>
 #include <Bluepad32.h>
 
 Adafruit_PWMServoDriver pwm = Adafruit_PWMServoDriver();
-Servo rightTireServo; 
 
 // PCA9685 Channels
 const int STEERING_CH = 0;
 const int PAYLOAD_CH = 1;
 const int LEFT_TIRE_CH = 2;
-
-// Arduino Pin
-const int RIGHT_TIRE_PIN = 2; 
-
-// --- INVERSION SETTINGS ---
-bool INVERT_LEFT = false;
-bool INVERT_RIGHT = true; 
+const int RIGHT_TIRE_CH = 3; // Moved from Arduino Pin to PCA Channel 3
 
 // --- CALIBRATION ---
-#define SERVO_STOP_PWM 315 
-#define SERVO_STOP_PIN 90  
+#define SERVO_STOP_PWM 307 // Center/Stop (Approx 1.5ms)
+#define SERVO_FWD_PWM  150 // Full speed one direction
+#define SERVO_REV_PWM  450 // Full speed other direction
+
+// --- INVERSION SETTINGS ---
+// If wheels spin in opposite directions, toggle these values (true/false)
+bool INVERT_LEFT = false;
+bool INVERT_RIGHT = true; // Typically true if mounted mirrored to the left wheel
 
 GamepadPtr myGamepads[BP32_MAX_GAMEPADS];
 
@@ -45,19 +43,16 @@ void onDisconnectedGamepad(GamepadPtr gp) {
 }
 
 void setup() {
-    Serial.begin(9600);
+    Serial.begin(115200);
     
     pwm.begin();
     pwm.setPWMFreq(50);
     
-    // Explicitly set min/max pulse for the Pin Servo (500us to 2500us)
-    rightTireServo.attach(RIGHT_TIRE_PIN, 500, 2500);
-    
-    // Initialize Stop
+    // Initialize all servos to Stop/Center position
     pwm.setPWM(STEERING_CH, 0, SERVO_STOP_PWM);
     pwm.setPWM(PAYLOAD_CH, 0, SERVO_STOP_PWM);
     pwm.setPWM(LEFT_TIRE_CH, 0, SERVO_STOP_PWM);
-    rightTireServo.write(SERVO_STOP_PIN);
+    pwm.setPWM(RIGHT_TIRE_CH, 0, SERVO_STOP_PWM);
     
     BP32.setup(&onConnectedGamepad, &onDisconnectedGamepad);
 }
@@ -70,42 +65,37 @@ void loop() {
 
         if (gp && gp->isConnected()) {
             
-            // --- REAR TIRES (X = Forward, B = Backward) ---
+            // --- DRIVE SYSTEM (X = Forward, B = Backward) ---
             if (gp->x()) {
                 // Forward
-                pwm.setPWM(LEFT_TIRE_CH, 0, INVERT_LEFT ? 450 : 150);
-                rightTireServo.write(INVERT_RIGHT ? 180 : 0);
-                
-                static uint32_t lastDbg = 0;
-                if(millis() - lastDbg > 1000) { Serial.println("Right Tire: FORWARD"); lastDbg = millis(); }
+                pwm.setPWM(LEFT_TIRE_CH, 0, INVERT_LEFT ? SERVO_REV_PWM : SERVO_FWD_PWM);
+                pwm.setPWM(RIGHT_TIRE_CH, 0, INVERT_RIGHT ? SERVO_REV_PWM : SERVO_FWD_PWM);
             } 
             else if (gp->b()) {
                 // Backward
-                pwm.setPWM(LEFT_TIRE_CH, 0, INVERT_LEFT ? 150 : 450);
-                rightTireServo.write(INVERT_RIGHT ? 0 : 180);
-                
-                static uint32_t lastDbg = 0;
-                if(millis() - lastDbg > 1000) { Serial.println("Right Tire: BACKWARD"); lastDbg = millis(); }
+                pwm.setPWM(LEFT_TIRE_CH, 0, INVERT_LEFT ? SERVO_FWD_PWM : SERVO_REV_PWM);
+                pwm.setPWM(RIGHT_TIRE_CH, 0, INVERT_RIGHT ? SERVO_FWD_PWM : SERVO_REV_PWM);
             } 
             else {
+                // Stop
                 pwm.setPWM(LEFT_TIRE_CH, 0, SERVO_STOP_PWM);
-                rightTireServo.write(SERVO_STOP_PIN);
+                pwm.setPWM(RIGHT_TIRE_CH, 0, SERVO_STOP_PWM);
             }
 
-            // --- STEERING (Y/A) ---
+            // --- STEERING (Y = Left, A = Right) ---
             if (gp->y()) {
-                pwm.setPWM(STEERING_CH, 0, 150 + (30 * 2.5)); // Approx 30 deg
+                pwm.setPWM(STEERING_CH, 0, 200); // Turn Left
             } else if (gp->a()) {
-                pwm.setPWM(STEERING_CH, 0, 150 + (150 * 2.5)); // Approx 150 deg
+                pwm.setPWM(STEERING_CH, 0, 400); // Turn Right
             } else {
-                pwm.setPWM(STEERING_CH, 0, SERVO_STOP_PWM);
+                pwm.setPWM(STEERING_CH, 0, SERVO_STOP_PWM); // Center
             }
 
             // --- PAYLOAD (L1/R1) ---
             if (gp->l1()) {
-                pwm.setPWM(PAYLOAD_CH, 0, 330); // Slow
+                pwm.setPWM(PAYLOAD_CH, 0, 330); // Rotate one way
             } else if (gp->r1()) {
-                pwm.setPWM(PAYLOAD_CH, 0, 300); // Slow
+                pwm.setPWM(PAYLOAD_CH, 0, 280); // Rotate other way
             } else {
                 pwm.setPWM(PAYLOAD_CH, 0, SERVO_STOP_PWM);
             }
